@@ -154,11 +154,6 @@ dsh_version() {
   sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$file" | head -1
 }
 
-version_ge() {
-  [ "$1" = "$2" ] && return 0
-  [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]
-}
-
 free_kb() { df -Pk "$HOME" | awk 'NR==2 {print $4}'; }
 
 check_disk() {
@@ -172,9 +167,12 @@ check_disk() {
 
 check_termux() {
   [ -d "$PREFIX" ] || die "Termux prefix not found: $PREFIX"
-  case "$(uname -m)" in
+  # Some Android processes report armv8l even with a 64-bit Termux userland.
+  local arch
+  arch="$(dpkg --print-architecture 2>/dev/null || uname -m)"
+  case "$arch" in
     aarch64|arm64) ;;
-    *) die "unsupported architecture: $(uname -m) (only aarch64 is supported)" ;;
+    *) die "unsupported architecture: $arch (only aarch64 is supported)" ;;
   esac
 }
 
@@ -196,26 +194,34 @@ ensure_packages() {
 }
 
 ensure_node_for() {
-  local target_dsh="$1" desired="$NODE_VERSION" current engines_min
-  current="$(node_version)"
+  local target_dsh="$1" desired="$NODE_VERSION" current selection selected engines_range
+  # Before the bootstrap Node is available, check that the payload pin is
+  # safe to use as a version in a download URL and local archive path.
+  [[ "$desired" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]] \
+    || die "invalid payload Node version: $desired"
+  current="$(node_version)" || die "cannot run Node at $ROOT/node"
   if [ -z "$current" ]; then
-    step "Install Node $desired"
-    install_node "$desired"
-  elif ! version_ge "$current" "$desired"; then
-    step "Upgrade Node $current -> $desired"
-    install_node "$desired"
+    step "Bootstrap Node $desired"
+    install_node "$desired" || die "failed to install bootstrap Node $desired"
+    current="$(node_version)" || die "cannot run bootstrap Node at $ROOT/node"
+    [ "$current" = "$desired" ] || die "expected bootstrap Node $desired, found ${current:-none}"
   fi
-  current="$(node_version)"
-  engines_min="$(npm_engines_min "$target_dsh" || true)"
-  if [ -n "$engines_min" ] && ! version_ge "$current" "$engines_min"; then
-    step "Install Node $engines_min (required by dsh $target_dsh)"
-    install_node "$engines_min"
-  fi
-  [ -n "$(node_version)" ] || die "Node is not installed at $ROOT/node"
+  selection="$(select_compatible_node "$target_dsh" "$current" "$desired")" \
+    || die "cannot verify Node compatibility for dsh $target_dsh"
+  selected="${selection%%$'\n'*}"
+  engines_range="${selection#*$'\n'}"
+  [ "$current" != "$selected" ] || return 0
+
+  step "Install Node $selected (dsh $target_dsh requires $engines_range)"
+  install_node "$selected" || die "failed to install Node $selected"
+  current="$(node_version)" || die "cannot run replacement Node at $ROOT/node"
+  select_compatible_node "$target_dsh" "$current" "$selected" "$engines_range" \
+    || die "expected compatible Node $selected for dsh $target_dsh ($engines_range), found ${current:-none}"
 }
 
 install_node() {
-  local version="$1" archive="$ROOT/tmp/node-v$version-linux-arm64.tar.xz"
+  local version="$1"
+  local archive="$ROOT/tmp/node-v$version-linux-arm64.tar.xz"
   local shasums="$ROOT/tmp/SHASUMS256-v$version.txt" staging="$ROOT/node.new.$$" old="$ROOT/node.old.$$"
   mkdir -p "$ROOT/tmp"
   step "Download Node v$version"
@@ -238,12 +244,62 @@ install_node() {
   rm -f "$archive" "$shasums"
 }
 
-npm_engines_min() {
-  local version="$1" engines
-  engines="$(env -u LD_PRELOAD TMPDIR="$ROOT/tmp" "$(node_bin)" "$(npm_cli)" \
-    view "@deepseek-ai/dsh@$version" engines.node --json 2>/dev/null | sed 's/[{}"]//g')"
-  [ -n "$engines" ] || return 0
-  printf '%s' "$engines" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | sort -V | head -1
+select_compatible_node() {
+  # Select a version and print it followed by its normalized range. With a
+  # fourth argument, just verify the installed version against that same range.
+  local version="$1" current="$2" pin="$3" engines="" cli
+  cli="$(npm_cli)"
+  if [ "$#" -eq 3 ]; then
+    engines="$(env -u LD_PRELOAD TMPDIR="$ROOT/tmp" "$(node_bin)" "$cli" \
+      view "@deepseek-ai/dsh@$version" engines.node --json 2>/dev/null)" || engines=""
+  fi
+  env -u LD_PRELOAD "$(node_bin)" - "$cli" "$ROOT/work/node_modules/@deepseek-ai/dsh/package.json" \
+    "$version" "$current" "$pin" "$engines" "${@:4}" <<'JS'
+const fs = require('node:fs');
+const path = require('node:path');
+const [cli, manifest, target, current, pin, registry, verifiedRange] = process.argv.slice(2);
+const semver = require(path.resolve(path.dirname(cli), '../node_modules/semver'));
+
+if (!semver.valid(current) || !semver.valid(pin)) {
+  console.error('Cannot verify engines.node with invalid installed or requested Node version.');
+  process.exit(1);
+}
+if (verifiedRange !== undefined) {
+  process.exit(semver.eq(current, pin) && semver.satisfies(current, verifiedRange) ? 0 : 1);
+}
+
+function validRange(value) {
+  return typeof value === 'string' && value.trim() ? semver.validRange(value) : null;
+}
+
+let range;
+try { range = validRange(JSON.parse(registry)); } catch {}
+if (!range) {
+  try {
+    const local = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+    if (local.version === target) range = validRange(local.engines?.node);
+  } catch {}
+  if (range) console.error(`Using engines.node from installed dsh ${target}; registry metadata unavailable or invalid.`);
+}
+if (!range) {
+  console.error(`No valid engines.node metadata for dsh ${target} from npm or its installed manifest.`);
+  process.exit(1);
+}
+
+let selected;
+if (semver.gte(current, pin) && semver.satisfies(current, range)) {
+  selected = current;
+} else if (semver.satisfies(pin, range)) {
+  selected = pin;
+} else {
+  selected = semver.minVersion(range)?.version;
+}
+if (!selected || !semver.satisfies(selected, range)) {
+  console.error(`No compatible Node version found for dsh ${target} (${range}).`);
+  process.exit(1);
+}
+console.log(`${selected}\n${range}`);
+JS
 }
 
 npm_install_dsh() {

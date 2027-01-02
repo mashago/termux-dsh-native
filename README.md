@@ -91,6 +91,7 @@ curl -fsSL https://github.com/mashago/termux-dsh-native/releases/latest/download
 ```sh
 git pull
 bash update.sh 0.2.2-rc.5 -y    # pin a version; omit it to use the release's tested version
+# To opt in to the newer version after backing up ~/.dsh: bash update.sh 0.4.0-rc.2 -y
 bash update.sh --check          # installed vs. supported versions
 bash update.sh --rollback -y    # restore the previous version from install-state.json
 ```

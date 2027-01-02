@@ -101,13 +101,50 @@ http_code() {
     "http://127.0.0.1:$PORT/" 2>/dev/null || true
 }
 
+last_logged_url() {
+  local file="$1" fixed_token="$2" line candidate query url=''
+  local token_param='(^|&)token=([^&]*)'
+  [ -f "$file" ] && [ -r "$file" ] || return 1
+
+  # A single file can contain startup messages from several launches.
+  while IFS= read -r line; do
+    candidate="${line##*dsh web: }"
+    [[ $candidate == http://* || $candidate == https://* ]] || continue
+    if [ -n "$fixed_token" ]; then
+      query="${candidate%%#*}"
+      [[ $query == *\?* ]] || continue
+      query="${query#*\?}"
+      [[ $query =~ $token_param && ${BASH_REMATCH[2]} == "$fixed_token" ]] || continue
+    fi
+    url="$candidate"
+  done < <(grep -F 'dsh web: http' "$file" 2>/dev/null)
+
+  [ -n "$url" ] || return 1
+  printf '%s\n' "$url"
+}
+
 print_url() {
-  local url
-  url="$(grep -m1 'dsh web: http' "$SVC_LOG" 2>/dev/null | sed 's/.*dsh web: //' || true)"
-  if [ -n "$url" ]; then
+  local LC_ALL=C url fixed_token='' i
+  if [ -s "$TOKEN_FILE" ]; then
+    fixed_token="$(cat "$TOKEN_FILE" 2>/dev/null)" || fixed_token=''
+  fi
+
+  if url="$(last_logged_url "$SVC_LOG" "$fixed_token")"; then
     printf 'URL: %s\n' "$url"
-  elif [ -s "$TOKEN_FILE" ]; then
-    printf 'URL: http://127.0.0.1:%s/?token=%s\n' "$PORT" "$(cat "$TOKEN_FILE")"
+    return 0
+  fi
+
+  # svlogd's default uncompressed archives sort chronologically by filename.
+  local -a rotated=( "${SVC_LOG%/*}"/@*.s )
+  for ((i=${#rotated[@]}-1; i>=0; i--)); do
+    if url="$(last_logged_url "${rotated[i]}" "$fixed_token")"; then
+      printf 'URL: %s\n' "$url"
+      return 0
+    fi
+  done
+
+  if [ -n "$fixed_token" ]; then
+    printf 'URL: http://127.0.0.1:%s/?token=%s\n' "$PORT" "$fixed_token"
   fi
 }
 

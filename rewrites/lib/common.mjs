@@ -2,7 +2,8 @@
 //
 // A rewrite set (sets/<id>/index.mjs) exports `rewrites`, an array of
 //   { id, file, marker, apply(source, { at }) }
-// where `file` is relative to work/node_modules/@deepseek-ai. Sets carry only
+// where `file` is relative to work/node_modules/@deepseek-ai; `resolveFile`
+// optionally resolves a nested dependency from that directory. Sets carry only
 // anchors and transforms; marker idempotency, backups, atomic writes, and
 // syntax checks live here so every version behaves the same.
 
@@ -57,12 +58,21 @@ function backupFactory(root, modules, version) {
  */
 export function runRewrites({ root, version, rewrites, mode }) {
   const modules = path.join(root, 'work', 'node_modules', '@deepseek-ai')
-  const backup = backupFactory(root, modules, version)
+  const prefix = fs.realpathSync(modules)
+  if (prefix !== path.join(fs.realpathSync(root), 'work', 'node_modules', '@deepseek-ai')) fail('rewrite tree must remain inside the runtime')
+  const backup = backupFactory(root, prefix, version)
   let checkOk = true
 
   for (const rewrite of rewrites) {
-    const file = path.join(modules, rewrite.file)
-    if (!fs.existsSync(file)) fail(`missing target file: ${file}`)
+    let file
+    try {
+      file = fs.realpathSync(rewrite.resolveFile?.(modules) ?? path.join(modules, rewrite.file))
+      if (!file.startsWith(prefix + path.sep) || !fs.statSync(file).isFile()) {
+        throw new Error('rewrite target is not a regular file inside the installed @deepseek-ai tree')
+      }
+    } catch (error) {
+      fail(`${rewrite.id}: ${error.message}`)
+    }
     const source = fs.readFileSync(file, 'utf8')
     const relative = path.relative(root, file)
     const hasMarker = source.includes(rewrite.marker)
