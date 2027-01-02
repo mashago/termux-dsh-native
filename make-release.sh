@@ -17,7 +17,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT=""
 TESTED=""
-NODE_VERSION="24.19.0"
+NODE_VERSION="24.22.3"
 SO="$HERE/dist/libdsh-termux-native-link.so"
 OUT="$HERE/release"
 

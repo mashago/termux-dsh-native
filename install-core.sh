@@ -95,7 +95,7 @@ if [ -f "$PAYLOAD_DIR/release-manifest.sh" ]; then
   . "$PAYLOAD_DIR/release-manifest.sh"
 fi
 PROJECT_VERSION="${PROJECT_VERSION:-dev}"
-NODE_VERSION="${NODE_VERSION:-24.19.0}"
+NODE_VERSION="${NODE_VERSION:-24.22.3}"
 TESTED_DSH="${TESTED_DSH:-}"
 SUPPORTED_DSH="${SUPPORTED_DSH:-}"
 
