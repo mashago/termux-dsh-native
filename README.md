@@ -2,7 +2,7 @@
 
 Run DeepSeek Harness (`dsh`) natively in Termux with minimal patches: no proot, no Linux subsystem, no custom Node build, no libc replacement. Two versioned patches, one `LD_PRELOAD` shim, and a few Node/pnpm helpers are all it takes.
 
-Verified with `@deepseek-ai/dsh@0.2.2-rc.5` and `@deepseek-ai/dsh@0.4.0-rc.2` (opt-in, Node 24.22.3) on Android 17 / aarch64.
+Verified with `@deepseek-ai/dsh@0.2.2-rc.5` and `@deepseek-ai/dsh@0.4.0-rc.2` (Node 24.22.3) on Android 17 / aarch64.
 
 <img src="screenshots/dsh-web-termux.jpg" alt="dsh web running in Termux on an Android phone: the agent reports its own pid and loopback entry" width="400">
 
@@ -59,7 +59,7 @@ cd termux-dsh-native
 bash install.sh -y
 ```
 
-To install the opt-in `0.4.0-rc.2` from a clone, run `bash install.sh --dsh-version 0.4.0-rc.2 -y` instead.
+To install a specific supported dsh version from a clone, pass `--dsh-version <v>` to `install.sh`.
 
 Both routes run the same installer: verify prerequisites, install or pin Node and dsh, deploy the runtime, apply the matching rewrites, verify, and start `dsh-web`. Flags: `--dsh-version <v>`, `--release <tag>`, `--repo <owner/repo>`, `--root <path>`, `--no-start`, `--check`, `--uninstall`.
 
@@ -94,7 +94,6 @@ curl -fsSL https://github.com/mashago/termux-dsh-native/releases/latest/download
 git pull
 bash update.sh --check          # installed vs. supported versions
 bash update.sh -y               # use the tested default
-bash update.sh 0.4.0-rc.2 -y    # or opt in after backing up ~/.dsh
 bash update.sh --rollback -y    # restore the previous version from install-state.json
 ```
 

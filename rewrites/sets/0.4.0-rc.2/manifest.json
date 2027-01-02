@@ -1,4 +1,5 @@
 {
   "versions": ["0.4.0-rc.2"],
-  "notes": "Opt-in. Reuse the directory durability fix and retarget the fixed-token rewrite to the standalone Token Provider."
+  "default": true,
+  "notes": "Default set. Reuse the directory durability fix and retarget the fixed-token rewrite to the standalone Token Provider."
 }
