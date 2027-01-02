@@ -1,0 +1,52 @@
+name: Compatibility
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 2'
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Scripts and release payload
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - name: Shell syntax
+        run: find . -path ./.git -prune -o -name '*.sh' -type f -print0 | xargs -0 -n1 bash -n
+      - name: Login URL test
+        run: bash tests/login-url.sh
+      - name: Node selection test
+        run: bash tests/node-selection.sh
+      - name: Release payload check
+        run: |
+          set -euo pipefail
+          out="$(mktemp -d)"
+          trap 'rm -rf "$out"' EXIT
+          bash make-release.sh --project ci --tested-dsh 0.4.0-rc.2 --out "$out"
+          (cd "$out" && sha256sum -c SHA256SUMS)
+          tar -xOzf "$out/dsh-termux-runtime.tar.gz" ./release-manifest.sh > "$out/release-manifest.sh"
+          grep -qx 'TESTED_DSH="0.4.0-rc.2"' "$out/release-manifest.sh"
+          grep -qx 'NODE_VERSION="24.22.3"' "$out/release-manifest.sh"
+          grep -q '^SUPPORTED_DSH=".*0\.4\.0-rc\.2' "$out/release-manifest.sh"
+
+  rewrites:
+    name: Rewrite sets against npm artifacts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - name: Rewrite compatibility
+        run: bash tests/rewrites.sh
